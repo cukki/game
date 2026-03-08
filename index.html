@@ -1,0 +1,339 @@
+<!doctype html>
+<html lang="hu">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Rombusz Területfoglaló</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Figtree:ital,wght@0,300..900;1,300..900&family=Outfit:wght@100..900&family=Raleway:wght@300&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#0b0d10; --panel:#12161b; --p1:#4585FF; --p2:#FAF752;
+  }
+  body{margin:0;background:var(--bg);color:white;font-family:'Outfit',sans-serif;display:flex;flex-direction:column;align-items:center;}
+  canvas{background:#0e1319;border:1px solid #1f2530;margin-top:10px;}
+  #score{font-size:24px;margin:20px;}
+  #score span{margin:0 20px;}
+  #controls{margin:20px;display:flex;gap:10px;flex-wrap:wrap;justify-content:center;align-items:center;}
+  #modeBtn{font-family:'Outfit',sans-serif;}
+  #cpuEasyBtn{font-family:'Outfit',sans-serif;}
+  #cpuHardBtn{font-family:'Outfit',sans-serif;}
+  #sizeSelect{font-family:'Outfit',sans-serif;}
+  button,select{padding:10px 20px;font-size:16px;background:var(--panel);color:white;border:2px solid #1f2530;border-radius:8px;cursor:pointer;}
+  button:hover,select:hover{background:#1a1f26;}
+  button.active{border-color:var(--p2);}
+  select{padding:10px;}
+  label{color:#aaa;display:flex;align-items:center;gap:8px;cursor:pointer;}
+  input[type="checkbox"]{width:20px;height:20px;cursor:pointer;}
+</style>
+</head>
+<body>
+<h1>Rombusz Területfoglaló</h1>
+<div id="controls">
+  <button id="modeBtn" onclick="toggleMode()">Mód: Player 2</button>
+  <button id="cpuEasyBtn" style="display:none;" onclick="setCpuLevel('easy')">CPU: Könnyű</button>
+  <button id="cpuHardBtn" style="display:none;" onclick="setCpuLevel('hard')">CPU: Nehéz</button>
+  <select id="sizeSelect" onchange="init()">
+    <option value="1">Pálya: 1 (3×3)</option>
+    <option value="9">Pálya: 9 (5×5)</option>
+    <option value="25" selected>Pálya: 25 (7×7)</option>
+    <option value="49">Pálya: 49 (9×9)</option>
+    <option value="81">Pálya: 81 (11×11)</option>
+    <option value="121">Pálya: 121 (13×13)</option>
+  </select>
+  <label>
+    <input type="checkbox" id="extraTurn" onchange="init()">
+    Extra lépés bekerítésnél
+  </label>
+  <button onclick="init()" style="font-family:'Outfit',sans-serif;">Új játék</button>
+</div>
+<div id="score"></div>
+<canvas id="board" width="800" height="800"></canvas>
+<script>
+const canvas=document.getElementById('board');
+const ctx=canvas.getContext('2d');
+const P1={id:1,color:getCSS('--p1'),mark:'O'};
+const P2={id:2,color:getCSS('--p2'),mark:'X'};
+let state; let hover=null; let cpuMode=false; let cpuLevel='hard'; let extraTurnMode=false;
+
+function getCSS(v){return getComputedStyle(document.documentElement).getPropertyValue(v).trim();}
+
+function toggleMode(){
+  cpuMode=!cpuMode;
+  document.getElementById('modeBtn').textContent=`Mód: ${cpuMode?'CPU':'Player 2'}`;
+  document.getElementById('modeBtn').classList.toggle('active',cpuMode);
+  document.getElementById('cpuEasyBtn').style.display=cpuMode?'block':'none';
+  document.getElementById('cpuHardBtn').style.display=cpuMode?'block':'none';
+  updateCpuButtons();
+  init();
+}
+
+function setCpuLevel(level){
+  cpuLevel=level;
+  updateCpuButtons();
+  init();
+}
+
+function updateCpuButtons(){
+  document.getElementById('cpuEasyBtn').classList.toggle('active',cpuLevel==='easy');
+  document.getElementById('cpuHardBtn').classList.toggle('active',cpuLevel==='hard');
+}
+
+function makeDiamond(innerCells){
+  // innerCells: 1,9,25,49,81,121
+  // r értékek: 2,4,6,8,10,12
+  const r=Math.sqrt(innerCells)+1;
+  const N=2*r-1, mid=r-1;
+  const cells=[]; const cellIndex={};
+  for(let i=0;i<N;i++){
+    for(let j=0;j<N;j++){
+      if(Math.abs(i-mid)+Math.abs(j-mid)<=mid){
+        cellIndex[`${i},${j}`]=cells.length;
+        cells.push({i,j,owner:0,edges:[],openSides:0});
+      }
+    }
+  }
+  
+// hány nyitott oldala van a cellának
+  for(const c of cells){
+    const {i,j}=c;
+    const neighbors=[
+      cellIndex[`${i},${j-1}`], // top
+      cellIndex[`${i+1},${j}`], // right
+      cellIndex[`${i},${j+1}`], // bottom
+      cellIndex[`${i-1},${j}`]  // left
+    ];
+    c.openSides=neighbors.filter(n=>n!==undefined).length;
+  }
+  
+  const edges=new Map();
+  const addEdge=(key,a,b)=>{
+//él ha valós érték
+    if(a===undefined || b===undefined) return;
+    if(!edges.has(key)) edges.set(key,{key,a,b,owner:0});
+  };
+  
+  for(const c of cells){
+    const {i,j}=c; const idx=cellIndex[`${i},${j}`];
+    const top=`h:${i}:${j}`; const bottom=`h:${i}:${j+1}`; 
+    const left=`v:${i}:${j}`; const right=`v:${i+1}:${j}`;
+    c.edges=[top,right,bottom,left];
+    
+    const nbTop=cellIndex[`${i},${j-1}`];
+    const nbRight=cellIndex[`${i+1},${j}`];
+    const nbBottom=cellIndex[`${i},${j+1}`];
+    const nbLeft=cellIndex[`${i-1},${j}`];
+    
+    addEdge(top,nbTop,idx);
+    addEdge(right,idx,nbRight);
+    addEdge(bottom,idx,nbBottom);
+    addEdge(left,nbLeft,idx);
+  }
+  
+  const pad=40; const step=(canvas.width-2*pad)/N; 
+  const origin={x:(canvas.width-step*N)/2,y:(canvas.height-step*N)/2};
+  return {r,N,mid,cells,edges,origin,step,turn:P1.id,scores:{1:0,2:0}};
+}
+
+function updateScore(){
+  const turnText=state.turn===P1.id?`${P1.mark} lép`:`${P2.mark} lép`;
+  document.getElementById('score').innerHTML=
+    `<span style="color:${P1.color}">${P1.mark}: ${state.scores[1]}</span>`+
+    `<span style="color:${P2.color}">${P2.mark}: ${state.scores[2]}</span>`+
+    `<span style="color:#aaa;margin-left:40px">${turnText}</span>`;
+}
+
+function draw(){
+  const s=state; ctx.clearRect(0,0,canvas.width,canvas.height);
+  const st=s.step; ctx.lineWidth=2;
+  
+  // draw cells
+  for(const c of s.cells){
+    const x=s.origin.x+c.i*st, y=s.origin.y+c.j*st;
+    ctx.strokeStyle='#444'; ctx.strokeRect(x,y,st,st);
+    if(c.owner){
+      ctx.fillStyle=c.owner===1?P1.color:P2.color; 
+      ctx.font=`bold ${st*0.6}px Arial`;
+      ctx.textAlign='center'; ctx.textBaseline='middle';
+      ctx.fillText(c.owner===1?P1.mark:P2.mark,x+st/2,y+st/2);
+    }
+  }
+  
+  // draw edges
+  ctx.lineCap='round';
+  for(const e of s.edges.values()){
+    if(!e.owner) continue;
+    ctx.strokeStyle=e.owner===1?P1.color:P2.color; ctx.lineWidth=6;
+    const p=edgeToPixels(e.key); 
+    ctx.beginPath(); ctx.moveTo(p.x1,p.y1); ctx.lineTo(p.x2,p.y2); ctx.stroke();
+  }
+  
+  // hoverfx
+  if(hover && (!cpuMode || state.turn===P1.id)){
+    ctx.strokeStyle='#e5ebf5'; ctx.lineWidth=6; const p=edgeToPixels(hover.key);
+    ctx.beginPath(); ctx.moveTo(p.x1,p.y1); ctx.lineTo(p.x2,p.y2); ctx.stroke();
+  }
+  
+  updateScore();
+}
+
+function edgeToPixels(key){
+  const [type,si,sj]=key.split(':'); const i=+si, j=+sj; 
+  const s=state; const st=s.step; const ox=s.origin.x, oy=s.origin.y;
+  if(type==='h') return {x1:ox+i*st, y1:oy+j*st, x2:ox+(i+1)*st, y2:oy+j*st};
+  return {x1:ox+i*st, y1:oy+j*st, x2:ox+i*st, y2:oy+(j+1)*st};
+}
+
+function findEdgeAt(x,y){
+  let best=null, bestDist=1e9; const thresh=state.step*0.28;
+  for(const e of state.edges.values()){
+    if(e.owner) continue;
+    const p=edgeToPixels(e.key);
+    const d=distanceToSegment(x,y,p.x1,p.y1,p.x2,p.y2);
+    if(d<bestDist){bestDist=d; best=e;}
+  }
+  return bestDist<=thresh?best:null;
+}
+
+function distanceToSegment(px,py,x1,y1,x2,y2){
+  const A=px-x1,B=py-y1,C=x2-x1,D=y2-y1; 
+  const dot=A*C+B*D; const lenSq=C*C+D*D; let t=dot/lenSq; 
+  t=Math.max(0,Math.min(1,t));
+  const x=x1+t*C, y=y1+t*D; return Math.hypot(px-x,py-y);
+}
+
+function tryAwardCellsByEdge(edge, playerId){
+  let awarded=false;
+  for(const idx of [edge.a, edge.b]){
+    if(idx==null) continue;
+    const c=state.cells[idx]; 
+    if(c.owner) continue;
+    
+    const filledEdges=c.edges.filter(k=>state.edges.get(k)?.owner).length;
+    
+    if(filledEdges===c.openSides){
+      c.owner=playerId; 
+      state.scores[playerId]++; 
+      awarded=true;
+    }
+  }
+  return awarded;
+}
+
+function countAlmostComplete(edge,playerId){
+  // cellazárás ha több lehetséges
+  let count=0;
+  for(const idx of [edge.a,edge.b]){
+    if(idx==null) continue;
+    const c=state.cells[idx];
+    if(c.owner) continue;
+    const filled=c.edges.filter(k=>state.edges.get(k)?.owner).length;
+    if(filled===c.openSides-1) count++;
+  }
+  return count;
+}
+
+function countWouldGiveAway(edge){
+  // hány cella lenne az enemy-é
+  let count=0;
+  for(const idx of [edge.a,edge.b]){
+    if(idx==null) continue;
+    const c=state.cells[idx];
+    if(c.owner) continue;
+    const filled=c.edges.filter(k=>state.edges.get(k)?.owner).length;
+    if(filled===c.openSides-2) count++;
+  }
+  return count;
+}
+
+function makeMove(edge){
+  if(!edge || edge.owner) return false;
+  
+  const player=state.turn; 
+  edge.owner=player;
+  const awarded=tryAwardCellsByEdge(edge,player);
+  
+  // extra lépés mód, player váltás
+  if(!extraTurnMode || !awarded){
+    state.turn=(state.turn===P1.id?P2.id:P1.id);
+  }
+  draw();
+  return true;
+}
+
+function cpuMove(){
+  if(!cpuMode || state.turn!==P2.id) return;
+  
+  const available=Array.from(state.edges.values()).filter(e=>!e.owner);
+  if(available.length===0) return;
+  
+  let chosenEdge;
+  
+  if(cpuLevel==='easy'){
+    // Easy CPU
+    if(Math.random()<0.5){
+      chosenEdge=available[Math.floor(Math.random()*available.length)];
+    } else {
+      // Easy CPU
+      const canComplete=available.filter(e=>countAlmostComplete(e,P2.id)>0);
+      chosenEdge=canComplete.length>0?canComplete[0]:available[Math.floor(Math.random()*available.length)];
+    }
+  } else {
+ //HARD CPU, sose nyersz :D
+    const canComplete=available.filter(e=>countAlmostComplete(e,P2.id)>0);
+    if(canComplete.length>0){
+      canComplete.sort((a,b)=>countAlmostComplete(b,P2.id)-countAlmostComplete(a,P2.id));
+      chosenEdge=canComplete[0];
+    } else {
+     //
+      const safe=available.filter(e=>countWouldGiveAway(e)===0);
+      const chooseFrom=safe.length>0?safe:available;
+      chosenEdge=chooseFrom[Math.floor(Math.random()*chooseFrom.length)];
+    }
+  }
+  
+  setTimeout(()=>{
+    makeMove(chosenEdge);
+    // extra lépés módnál mégegy lépés
+    if(extraTurnMode && state.turn===P2.id){
+      cpuMove();
+    }
+  },500);
+}
+
+canvas.addEventListener('mousemove',ev=>{
+  if(cpuMode && state.turn===P2.id) return;
+  const rect=canvas.getBoundingClientRect();
+  const x=(ev.clientX-rect.left)*(canvas.width/rect.width);
+  const y=(ev.clientY-rect.top)*(canvas.height/rect.height);
+  hover=findEdgeAt(x,y); draw();
+});
+
+canvas.addEventListener('mouseleave',()=>{hover=null; draw();});
+
+canvas.addEventListener('click',ev=>{
+  if(cpuMode && state.turn===P2.id) return;
+  
+  const rect=canvas.getBoundingClientRect();
+  const x=(ev.clientX-rect.left)*(canvas.width/rect.width);
+  const y=(ev.clientY-rect.top)*(canvas.height/rect.height);
+  const e=findEdgeAt(x,y);
+  
+  if(makeMove(e)){
+    if(cpuMode) cpuMove();
+  }
+});
+
+function init(){
+  const size=parseInt(document.getElementById('sizeSelect').value);
+  extraTurnMode=document.getElementById('extraTurn').checked;
+  state=makeDiamond(size);
+  updateCpuButtons();
+  draw();
+}
+
+init();
+</script>
+</body>
+</html>
